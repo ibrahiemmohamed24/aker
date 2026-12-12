@@ -1,0 +1,10 @@
+[package]
+name = "aker"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+aker-core = { version = "0.1.0", path = "../aker-core" }
+
+[lints]
+workspace = true
