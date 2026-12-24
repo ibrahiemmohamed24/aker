@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 aker-core = { version = "0.1.0", path = "../aker-core" }
+anyhow = "1.0.105"
 
 [lints]
 workspace = true

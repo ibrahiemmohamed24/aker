@@ -1,0 +1,14 @@
+# Aker policy: what agents may do.
+# Anything not listed here is denied.
+
+[[rules]]
+tool = "read_orders"
+effect = "allow"
+
+[[rules]]
+tool = "refund"
+effect = "require_approval"
+
+[[rules]]
+tool = "delete_product"
+effect = "deny"

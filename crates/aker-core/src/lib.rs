@@ -1,6 +1,8 @@
 //! The decision core of Aker.
 //! Pure logic: no network, no files, no clock.
 
+use serde::Deserialize;
+
 /// What an agent is asking to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Request {
@@ -10,7 +12,8 @@ pub struct Request {
 
 /// What a single rule says should happen.
 /// Declaration order matters: each variant is stricter than the one before it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Effect {
     Allow,
     RequireApproval,
@@ -18,16 +21,32 @@ pub enum Effect {
 }
 
 /// One line in the policy: which tool, and what to do with it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Rule {
     pub tool: String,
     pub effect: Effect,
 }
 
 /// The whole policy: a list of rules.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Policy {
+    #[serde(default)]
     pub rules: Vec<Rule>,
+}
+
+/// Why a policy could not be read.
+#[derive(Debug, thiserror::Error)]
+#[error("invalid policy")]
+pub struct PolicyError(#[from] toml::de::Error);
+
+impl Policy {
+    /// Build a policy from TOML text.
+    /// Pure: takes text, not a file path. Any unknown field or value is an error.
+    pub fn from_toml(text: &str) -> Result<Self, PolicyError> {
+        Ok(toml::from_str(text)?)
+    }
 }
 
 /// The final answer for one request.
@@ -80,6 +99,8 @@ mod tests {
         }
     }
 
+    // ---- deciding ----
+
     #[test]
     fn unknown_tool_is_denied() {
         let policy = Policy::default();
@@ -127,5 +148,65 @@ mod tests {
     fn strictness_order_is_locked() {
         assert!(Effect::Allow < Effect::RequireApproval);
         assert!(Effect::RequireApproval < Effect::Deny);
+    }
+
+    // ---- reading a policy ----
+
+    #[test]
+    fn reads_rules_from_toml() {
+        let text = r#"
+            [[rules]]
+            tool = "read_orders"
+            effect = "allow"
+
+            [[rules]]
+            tool = "refund"
+            effect = "require_approval"
+        "#;
+        let policy = Policy::from_toml(text).unwrap();
+        assert_eq!(
+            policy.rules,
+            vec![
+                rule("read_orders", Effect::Allow),
+                rule("refund", Effect::RequireApproval),
+            ]
+        );
+    }
+
+    #[test]
+    fn misspelled_effect_is_rejected() {
+        let text = r#"
+            [[rules]]
+            tool = "refund"
+            effect = "alow"
+        "#;
+        assert!(Policy::from_toml(text).is_err());
+    }
+
+    #[test]
+    fn misspelled_field_is_rejected() {
+        let text = r#"
+            [[rules]]
+            tool = "refund"
+            efect = "deny"
+        "#;
+        assert!(Policy::from_toml(text).is_err());
+    }
+
+    #[test]
+    fn empty_file_denies_everything() {
+        let policy = Policy::from_toml("").unwrap();
+        assert!(policy.rules.is_empty());
+        assert!(matches!(
+            decide(&policy, &request("anything")),
+            Decision::Deny { .. }
+        ));
+    }
+
+    #[test]
+    fn example_policy_in_repo_is_valid() {
+        let text = include_str!("../../../policies/example.toml");
+        let policy = Policy::from_toml(text).unwrap();
+        assert_eq!(policy.rules.len(), 3);
     }
 }
